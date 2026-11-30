@@ -200,6 +200,7 @@ export class OutboxSyncer {
             await outboxDao.markFailed(
               entry.id!,
               ambiguous ? `${e.message} — puede que ya se haya guardado, revisa antes de reintentar` : e.message,
+              e.code,
             );
             failed++;
           }

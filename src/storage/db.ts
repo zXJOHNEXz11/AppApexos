@@ -61,6 +61,8 @@ export interface OutboxEntry {
   attempts: number;
   nextAttemptAt: number | null;
   lastError: string | null;
+  /** Código del último rechazo (p. ej. PREOPERACIONAL_REQUERIDO) para que la pantalla actúe. */
+  lastErrorCode?: string | null;
   createdAt: number;
   sentAt?: number | null;
 }

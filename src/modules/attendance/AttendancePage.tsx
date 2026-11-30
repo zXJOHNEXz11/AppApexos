@@ -20,6 +20,8 @@ import { OutboxRequests } from '../../sync/outboxRequests';
 import { useSync } from '../../sync/SyncProvider';
 import { useUser } from '../auth/AuthProvider';
 import { PunchHistory } from './PunchHistory';
+import { PreopScreen } from './PreopScreen';
+import { fetchActivePreop, type PreopChecklist, type PreopTemplate } from './preop';
 import { mergeMarks, type Mark } from './marks';
 import { IDENTITY_NOT_ENABLED, isRouteMissing } from '../../services/apiClient';
 import {
@@ -44,7 +46,7 @@ const GPS_LABEL: Record<string, string> = {
  */
 export function AttendancePage() {
   const user = useUser();
-  const { entries, enqueue } = useSync();
+  const { entries, enqueue, retryFailed } = useSync();
   const { toast, confirm } = useFeedback();
   const [tab, setTab] = useState<'marcar' | 'historial'>('marcar');
   const [gps, setGps] = useState<GpsReading | null>(null);
@@ -53,6 +55,11 @@ export function AttendancePage() {
   const [selfieFor, setSelfieFor] = useState<PunchType | null>(null);
   const [selfie, setSelfie] = useState<PreparedPhoto | null>(null);
   const [mileage, setMileage] = useState('');
+  // Checklist preoperacional (conductor con malla de vehículo): lo exige el servidor antes de la entrada.
+  const [preop, setPreop] = useState<{ checklist: PreopChecklist; template: PreopTemplate } | null>(null);
+  const [preopOpen, setPreopOpen] = useState(false);
+  const [preopBlocked, setPreopBlocked] = useState(false);
+  const [preopAutoFor, setPreopAutoFor] = useState<number | null>(null);
   const [reason, setReason] = useState('');
   const [detail, setDetail] = useState('');
   const [support, setSupport] = useState<PreparedPhoto | null>(null);
@@ -105,11 +112,58 @@ export function AttendancePage() {
     [punchesQ.data, entries, today],
   );
 
-  const marked = new Set(marks.keys());
+  // Entrada que el servidor rechazó porque falta el checklist (quedó en la cola, con su huella y selfie).
+  const preopPending = entries.find((e) => e.kind === 'marcacion' && e.status === 'fallida' && e.lastErrorCode === 'PREOPERACIONAL_REQUERIDO') ?? null;
+  // Esa entrada se muestra (la hora quedó guardada) pero NO cuenta como hecha: hasta aprobar el
+  // checklist no se ofrece el almuerzo (el servidor lo rechazaría) y el kilometraje sigue siendo el inicial.
+  const entradaWaitsPreop = !!preopPending && !!marks.get('entrada')?.failed;
+  const marked = new Set([...marks.keys()].filter((t) => !(t === 'entrada' && entradaWaitsPreop)));
   const route = routesQ.data?.value[0] ?? null;
   // Sin malla para hoy (consulta hecha, en linea o desde la copia local): no se puede marcar.
   const noMalla = !!routesQ.data && !route;
   const plate = route?.vehiclePlate?.trim() ?? '';
+
+  // Con malla de vehículo y sin entrada: se consulta si hay un checklist pendiente o bloqueado.
+  // Si una entrada fue rechazada por falta de checklist, se abre el checklist una sola vez.
+  const routeId = route?.id ?? null;
+  const entradaMarked = marked.has('entrada');
+  useEffect(() => {
+    if (!routeId || !plate || (entradaMarked && !preopPending)) return;
+    let cancelled = false;
+    void fetchActivePreop(routeId)
+      .then(({ checklist, template }) => {
+        if (cancelled) return;
+        if (!checklist) {
+          setPreop(null);
+          setPreopBlocked(false);
+          return;
+        }
+        setPreopBlocked(checklist.status === 'bloqueado');
+        setPreop(checklist.status === 'bloqueado' ? null : { checklist, template });
+        if (checklist.status !== 'bloqueado' && preopPending && preopAutoFor !== preopPending.id) {
+          setPreopAutoFor(preopPending.id ?? null);
+          setPreopOpen(true);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [routeId, plate, entradaMarked, preopPending?.id]);
+
+  const preopDone = async (r: { routeAuthorized: boolean; status: string }) => {
+    setPreopOpen(false);
+    setPreop(null);
+    if (r.routeAuthorized) {
+      setPreopBlocked(false);
+      toast(preopPending ? 'Checklist aprobado. Se registra tu inicio de jornada.' : 'Checklist aprobado. Ya puedes marcar el inicio de jornada.', 'ok');
+      if (preopPending) await retryFailed();
+    } else {
+      setPreopBlocked(true);
+      toast('Ruta bloqueada por una novedad crítica. Tu supervisor debe revisarla antes de iniciar.', 'bad');
+    }
+  };
   const target: PunchType | null = !marked.has('entrada') ? 'entrada' : !marked.has('salida') ? 'salida' : null;
   const asksMileage = plate !== '' && target !== null;
 
@@ -169,6 +223,14 @@ export function AttendancePage() {
     }
     if (noMalla) {
       alertNoMalla();
+      return;
+    }
+    if (type === 'entrada' && preopBlocked) {
+      toast('Tu ruta está bloqueada por una novedad crítica del checklist. Tu supervisor debe revisarla.', 'bad');
+      return;
+    }
+    if (type === 'entrada' && preop) {
+      setPreopOpen(true);
       return;
     }
     if (identityMissing) {
@@ -402,6 +464,21 @@ export function AttendancePage() {
             </Panel>
           )}
 
+          {preopBlocked && (
+            <InfoBox tone="bad" icon="alert">
+              <b>Ruta bloqueada.</b> El checklist preoperacional tuvo una novedad crítica. Tu supervisor debe revisar el vehículo y desbloquear la ruta antes de que puedas iniciar la jornada.
+            </InfoBox>
+          )}
+          {preop && !preopBlocked && (
+            <Panel border="rgba(245,158,11,.5)">
+              <p className="font-bold text-warn">Checklist preoperacional pendiente</p>
+              <p className="mb-2.5 text-[13px] text-muted">
+                {preopPending ? 'Tu inicio de jornada está guardado y se registra apenas apruebes el checklist del vehículo.' : 'Como conductor, debes revisar el vehículo antes de iniciar la jornada.'}
+              </p>
+              <PrimaryButton icon="check" onClick={() => setPreopOpen(true)}>Llenar checklist del vehículo</PrimaryButton>
+            </Panel>
+          )}
+
           <div className="space-y-2.5">
             {PUNCHES.map((p) => {
               const m = marks.get(p.type);
@@ -417,8 +494,12 @@ export function AttendancePage() {
                   )}
                   <div className="min-w-0 flex-1">
                     <p className={`font-bold ${!m && !available ? 'text-muted' : ''}`}>{p.title}</p>
-                    <p className={`text-[12.5px] ${m ? (m.failed ? 'text-bad' : m.synced ? 'text-teal' : 'text-warn') : 'text-muted'}`}>
-                      {m ? `Marcada ${formatTime(m.at)} · ${markStatus(m)}` : p.hint}
+                    <p className={`text-[12.5px] ${m ? (p.type === 'entrada' && entradaWaitsPreop ? 'text-warn' : m.failed ? 'text-bad' : m.synced ? 'text-teal' : 'text-warn') : 'text-muted'}`}>
+                      {m
+                        ? p.type === 'entrada' && entradaWaitsPreop
+                          ? `Guardada ${formatTime(m.at)} · ${preopBlocked ? 'ruta bloqueada' : 'falta el checklist del vehículo'}`
+                          : `Marcada ${formatTime(m.at)} · ${markStatus(m)}`
+                        : p.hint}
                     </p>
                   </div>
                   {!m && (
@@ -490,6 +571,15 @@ export function AttendancePage() {
         </div>
       )}
 
+      {preop && preopOpen && (
+        <PreopScreen
+          checklist={preop.checklist}
+          template={preop.template}
+          defaultMileage={String(preopPending?.payload?.kilometraje_inicial ?? mileage ?? '')}
+          onClose={() => setPreopOpen(false)}
+          onDone={(r) => void preopDone(r)}
+        />
+      )}
       <BottomSheet open={selfieFor !== null} onClose={() => { setSelfieFor(null); setProof(null); toast('Marcación cancelada: la foto de tu rostro es obligatoria.', 'warn'); }} title={PUNCHES.find((p) => p.type === selfieFor)?.title ?? ''}>
         <p className="mb-3 text-sm text-muted">Mira a la cámara. La foto queda en la marcación.</p>
         {selfie && <img src={selfie.previewUrl} alt="Selfie" className="mx-auto mb-3 h-48 w-48 rounded-2xl object-cover" />}

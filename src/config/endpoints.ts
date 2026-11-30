@@ -30,6 +30,9 @@ export const Api = {
   hrFaceEnrollment: '/hr/self/face-enrollment',
   /** Huella propia (WebAuthn): registro y llaves activas del usuario. */
   hrWebauthn: '/hr/self/webauthn',
+  /** Checklist preoperacional del conductor (PESV): activo del día y envío. */
+  hrPreopActive: '/hr/self/preop/active',
+  hrPreopSubmit: (id: number) => `/hr/self/preop/${id}/submit`,
 
   // Órdenes de servicio
   orders: '/services/orders',

@@ -85,6 +85,40 @@ USERS['sinmalla@demo.local'] = {
   user: { id: 11, name: 'Operario Sin Malla', email: 'sinmalla@demo.local', role: { name: 'Tecnico' }, role_permissions: [{ module: 'hr', action: 'read' }, { module: 'hr', action: 'write' }], role_metadata: {}, tenant_id: 'demo' },
   tenant: { id: 'demo', name: 'Empresa Demo', active_modules: ['m-26', 'm-17'] },
 };
+// Conductor con malla de vehiculo: el servidor exige el checklist preoperacional antes de la entrada.
+USERS['conductor@demo.local'] = {
+  user: { id: 12, name: 'Conductor Demo', email: 'conductor@demo.local', role: { name: 'Conductor' }, user_type: 'conductor', role_permissions: [{ module: 'hr', action: 'read' }, { module: 'hr', action: 'write' }], role_metadata: {}, tenant_id: 'demo' },
+  tenant: { id: 'demo', name: 'Empresa Demo', active_modules: ['m-26', 'm-17'] },
+};
+// Plantilla preoperacional: copia de PREOP_TEMPLATE (apps/api hr/service.js).
+const PREOP_TEMPLATE = [
+  ['Documental', 'soat_vigente', 'SOAT vigente', 'critica', true, false],
+  ['Documental', 'tecnicomecanica_vigente', 'Revision tecnico-mecanica vigente', 'critica', true, false],
+  ['Documental', 'licencia_conductor_vigente', 'Licencia del conductor vigente', 'critica', true, true],
+  ['Documental', 'tarjeta_propiedad', 'Licencia de transito / tarjeta disponible', 'media', false, false],
+  ['Exterior', 'llantas_estado', 'Llantas en buen estado', 'critica', true, true],
+  ['Exterior', 'placas_visibles', 'Placas visibles y legibles', 'critica', true, true],
+  ['Exterior', 'sin_fugas_visibles', 'Sin fugas visibles de aceite, combustible, refrigerante o aire', 'critica', true, true],
+  ['Luces', 'luces_freno', 'Luces de freno funcionando', 'critica', true, true],
+  ['Luces', 'direccionales', 'Direccionales funcionando', 'critica', true, true],
+  ['Luces', 'luces_delanteras_traseras', 'Luces delanteras y traseras funcionando', 'media', false, false],
+  ['Seguridad', 'frenos', 'Frenos funcionando correctamente', 'critica', true, true],
+  ['Seguridad', 'direccion', 'Direccion sin fallas', 'critica', true, true],
+  ['Seguridad', 'cinturon', 'Cinturon de seguridad en buen estado', 'critica', true, true],
+  ['Seguridad', 'tablero_testigos', 'Tablero sin testigos criticos encendidos', 'critica', true, true],
+  ['Fluidos', 'niveles_fluidos', 'Aceite, refrigerante, frenos e hidraulico en nivel aceptable', 'media', false, false],
+  ['Emergencia', 'extintor', 'Extintor vigente y cargado', 'critica', true, true],
+  ['Emergencia', 'kit_carretera', 'Botiquin, gato, cruceta, tacos y senalizacion disponibles', 'media', false, false],
+  ['Precargue', 'zona_carga_segura', 'Zona de carga segura y vehiculo apto para cargar', 'media', false, false],
+  ['Precargue', 'carga_asegurada', 'Carga distribuida, asegurada y sin sobrepeso aparente', 'critica', true, true],
+  ['Conductor', 'conductor_apto', 'Conductor apto, sin fatiga extrema ni condicion insegura', 'critica', true, false],
+  ['Conductor', 'declaracion_responsable', 'Acepta responsabilidad de inspeccion y no estar bajo efectos de alcohol o sustancias', 'critica', true, false],
+].map(([section, item_key, label, severity, blocks_route, evidence_required]) => ({ section, item_key, label, severity, blocks_route, evidence_required }));
+const preopTemplate = () => ({ sections: [...new Set(PREOP_TEMPLATE.map((i) => i.section))], items: PREOP_TEMPLATE });
+const preops = new Map(); // user_id -> checklist (como route_preoperational_checklists)
+let preopSeq = 900;
+const isPreopApproved = (c) => c && ['aprobado', 'aprobado_con_novedad'].includes(c.checklist_status);
+
 // Historial de dias anteriores (solo para la demostracion del resumen).
 // Dia local (como el servidor real, que usa el dia de Colombia), no el dia UTC.
 const dayIsoOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -370,9 +404,54 @@ const server = createServer(async (req, res) => {
   }
   if (path === '/hr/self/work-session') return send(res, 200, { active: false, activities: [], alerts: [] });
   if (path === '/hr/self/activity-types') return send(res, 200, [{ id: 1, code: 'entrega', name: 'Entrega a cliente' }, { id: 2, code: 'cargue', name: 'Cargue en bodega' }]);
+  // ---- Checklist preoperacional (conductor)
+  if (path === '/hr/self/preop/active' && req.method === 'GET') {
+    const c = preops.get(u.user.id);
+    const active = c && ['pendiente', 'en_proceso', 'bloqueado'].includes(c.checklist_status) ? c : null;
+    return send(res, 200, { checklist: active, template: preopTemplate() });
+  }
+  const preopSubmit = /^\/hr\/self\/preop\/(\d+)\/submit$/.exec(path);
+  if (preopSubmit && req.method === 'POST') {
+    const c = [...preops.values()].find((x) => x.id === Number(preopSubmit[1]));
+    if (!c) return send(res, 404, { message: 'Checklist no encontrado' });
+    const byKey = new Map(PREOP_TEMPLATE.map((i) => [i.item_key, i]));
+    const answers = body.answers || [];
+    if (answers.length < PREOP_TEMPLATE.length) return send(res, 422, { message: 'Debes responder todo el checklist preoperacional.' });
+    if (!Number.isInteger(body.mileage_initial)) return send(res, 422, { message: 'Kilometraje inicial invalido.' });
+    const failures = [];
+    for (const a of answers) {
+      const item = byKey.get(a.item_key);
+      if (!item || a.answer !== 'no_cumple') continue;
+      if (!String(a.observations || '').trim()) return send(res, 422, { message: `La novedad "${item.label}" requiere observacion.` });
+      if ((item.blocks_route || item.evidence_required) && !(a.evidence || []).length) return send(res, 422, { message: `La novedad "${item.label}" requiere evidencia.` });
+      failures.push(item);
+    }
+    const critical = failures.filter((i) => i.blocks_route || i.severity === 'critica');
+    c.checklist_status = critical.length ? 'bloqueado' : failures.length ? 'aprobado_con_novedad' : 'aprobado';
+    c.mileage_initial = body.mileage_initial;
+    c.fuel_level = body.fuel_level;
+    c.has_signature = String(body.digital_signature || '').startsWith('data:image/');
+    c.evidence = answers.flatMap((a) => (a.evidence || []).map((e) => ({ item_key: a.item_key, bytes: dataUrlBytes(e.base64_data).length })));
+    received[received.length - 1].preop = { status: c.checklist_status, failures: failures.map((i) => i.item_key), mileage: c.mileage_initial, fuel: c.fuel_level, firma: c.has_signature, evidencias: c.evidence };
+    return send(res, 200, { ok: true, status: c.checklist_status, route_authorized: !critical.length, checklist: c });
+  }
+  if (path === '/hr/self/preop/reset' && req.method === 'POST') {
+    // Solo pruebas: reinicia el ejercicio (como si el supervisor desbloqueara).
+    preops.clear();
+    return send(res, 200, { ok: true });
+  }
   if (path === '/hr/self/time-punches' && req.method === 'POST') {
     const last = received[received.length - 1];
     if (seenKeys.has(body.idempotency_key)) return send(res, 200, seenKeys.get(body.idempotency_key));
+    if (u.user.user_type === 'conductor' && body.route_id && body.vehicle_plate && body.type === 'entrada' && !isPreopApproved(preops.get(u.user.id))) {
+      let c = preops.get(u.user.id);
+      if (!c) {
+        c = { id: ++preopSeq, route_id: Number(body.route_id), plate: String(body.vehicle_plate), checklist_status: 'pendiente', driver_id: u.user.id };
+        preops.set(u.user.id, c);
+      }
+      last.preop_requerido = c.checklist_status;
+      return send(res, 201, { ok: false, preoperational_required: true, preoperational_checklist: c, route_authorized: false, message: 'Checklist preoperacional obligatorio antes de iniciar jornada.' });
+    }
     if (body.metadata?.source === 'apexos-movil') return send(res, 403, { message: 'Requiere firma del dispositivo', code: 'BIOMETRIA_NO_REGISTRADA' });
     if (['entrada', 'salida'].includes(body.type) && !body.identity_photo?.base64) return send(res, 400, { message: 'Toma la selfie de validacion para registrar esta marcacion.', code: 'SELFIE_REQUERIDA' });
     if (personalWebauthn) {

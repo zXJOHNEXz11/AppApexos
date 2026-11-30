@@ -77,8 +77,8 @@ export const outboxDao = {
   /** Vuelve a la cola sin gastar intento (sesión caída). */
   requeue: (id: number) => db.outbox.update(id, { status: 'pendiente' }),
 
-  markFailed: (id: number, error: string) =>
-    db.outbox.update(id, { status: 'fallida', lastError: error, nextAttemptAt: null }),
+  markFailed: (id: number, error: string, code: string | null = null) =>
+    db.outbox.update(id, { status: 'fallida', lastError: error, lastErrorCode: code, nextAttemptAt: null }),
 
   /**
    * Adelanta el backoff de lo PENDIENTE (no de lo fallido) del usuario. Se usa
@@ -98,7 +98,7 @@ export const outboxDao = {
   retryFailed: (userId: string) =>
     db.outbox
       .where({ status: 'fallida', userId })
-      .modify({ status: 'pendiente', attempts: 0, nextAttemptAt: null, lastError: null }),
+      .modify({ status: 'pendiente', attempts: 0, nextAttemptAt: null, lastError: null, lastErrorCode: null }),
 
   /** Descarta las fallidas y sus archivos. Lo enviado no se toca. */
   async discardFailed(userId: string): Promise<number> {
