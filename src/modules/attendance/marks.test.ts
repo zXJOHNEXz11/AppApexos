@@ -50,3 +50,13 @@ describe('marcaciones de hoy: servidor + cola del celular', () => {
     expect(marks.get('salida')).toMatchObject({ synced: false, failed: true });
   });
 });
+
+describe('lista pedida ANTES de guardar la marcación (caso real del 29-nov)', () => {
+  it('si la consulta salió antes del envío, la marcación enviada se sigue mostrando aunque la lista no la traiga', () => {
+    // Enviada a las 22:11:38; la consulta salió a las 22:11:31 (al volver de la cámara) y llegó tarde.
+    const sentAt = NOW;
+    const requestedAt = NOW - 7_000;
+    const marks = mergeMarks([], [entry('inicio_almuerzo', { sentAt, createdAt: sentAt })], today, requestedAt);
+    expect(marks.get('inicio_almuerzo')).toMatchObject({ synced: true });
+  });
+});

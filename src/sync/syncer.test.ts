@@ -329,3 +329,31 @@ describe('ApiOutboxSender (payloads reales)', () => {
     vi.unstubAllGlobals();
   });
 });
+
+describe('marcación cuyo paso ya está en el servidor', () => {
+  it('"la siguiente permitida es fin_almuerzo" al enviar una salida a almuerzo: se da por enviada y no bloquea', async () => {
+    const { punchAlreadyRegistered } = await import('./syncer');
+    const err = (expected: string, code = 'MARCACION_FUERA_DE_SECUENCIA') => new ApiException(`La siguiente marcacion permitida es ${expected}.`, 409, code, { expected_type: expected });
+    expect(punchAlreadyRegistered({ payload: { type: 'inicio_almuerzo' } }, err('fin_almuerzo'))).toBe(true);
+    expect(punchAlreadyRegistered({ payload: { type: 'entrada' } }, err('inicio_almuerzo'))).toBe(true);
+    expect(punchAlreadyRegistered({ payload: { type: 'salida' } }, err('', 'JORNADA_COMPLETA'))).toBe(true);
+    // Falta un paso ANTES: rechazo real.
+    expect(punchAlreadyRegistered({ payload: { type: 'fin_almuerzo' } }, err('entrada'))).toBe(false);
+    expect(punchAlreadyRegistered({ payload: { type: 'salida' } }, err('inicio_almuerzo'))).toBe(false);
+    expect(punchAlreadyRegistered({ payload: { type: 'inicio_almuerzo' } }, new ApiException('otro', 400, 'VALIDACION'))).toBe(false);
+  });
+
+  it('el sincronizador la marca enviada y sigue con las de atrás', async () => {
+    const { sender, syncer } = setup();
+    const punch = (type: string) => OutboxRequests.attendancePunch({ type: type as never, userName: 'U', at: new Date(), gpsQuality: 'sin_gps', clientUuid: `uuid-${type}-${Math.random()}` });
+    await outboxDao.enqueue(punch('inicio_almuerzo'), USER);
+    await outboxDao.enqueue(punch('fin_almuerzo'), USER);
+    sender.handler = async (e) => {
+      if (e.payload?.type === 'inicio_almuerzo') throw new ApiException('La siguiente marcacion permitida es fin_almuerzo.', 409, 'MARCACION_FUERA_DE_SECUENCIA', { expected_type: 'fin_almuerzo' });
+      return {};
+    };
+    await syncer.drain();
+    const rows = await db.outbox.toArray();
+    expect(rows.map((r) => [r.payload?.type, r.status])).toEqual([['inicio_almuerzo', 'enviada'], ['fin_almuerzo', 'enviada']]);
+  });
+});

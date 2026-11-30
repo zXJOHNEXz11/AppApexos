@@ -18,7 +18,9 @@ export interface Mark {
  * Con la lista fresca del servidor, manda el servidor: una enviada que él ya no tiene (por
  * ejemplo, anulada en la base) deja de mostrarse en vez de quedarse "marcada" para siempre.
  *
- * @param serverFreshAt momento (ms) en que llegó la lista del servidor con señal; 0 si viene de la copia local.
+ * @param serverFreshAt momento (ms) en que SALIÓ la consulta de la lista del servidor (con señal); 0 si
+ *   viene de la copia local. Se usa la salida y no la llegada: una consulta que salió antes de que se
+ *   guardara la marcación puede llegar después y no traerla.
  */
 export function mergeMarks(serverPunches: ServerPunch[], entries: OutboxEntry[], today: string, serverFreshAt: number): Map<PunchType, Mark> {
   const map = new Map<PunchType, Mark>();
@@ -38,7 +40,7 @@ export function mergeMarks(serverPunches: ServerPunch[], entries: OutboxEntry[],
     if (e.status === 'enviada') {
       if (map.has(type)) continue; // el servidor ya la devuelve
       const sentAt = e.sentAt ?? e.createdAt;
-      if (serverFreshAt && sentAt < serverFreshAt - 5_000) continue; // el servidor ya no la tiene
+      if (serverFreshAt && sentAt < serverFreshAt - 2_000) continue; // pedida después del envío y no está: el servidor ya no la tiene
     }
     map.set(type, { type, at, synced: e.status === 'enviada', failed: e.status === 'fallida', gpsQuality: String(meta.gps_quality ?? '') });
   }

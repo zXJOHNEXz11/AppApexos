@@ -65,7 +65,15 @@ export function AttendancePage() {
     return () => window.clearInterval(t);
   }, []);
 
-  const punchesQ = useQuery({ queryKey: ['hr', 'punches', todayIso()], queryFn: fetchTodayPunches });
+  // Se guarda la hora en que SALIÓ la consulta: una lista pedida antes de que se guardara una
+  // marcación (aunque llegue después) no puede ocultarla.
+  const punchesQ = useQuery({
+    queryKey: ['hr', 'punches', todayIso()],
+    queryFn: async () => {
+      const requestedAt = Date.now();
+      return { ...(await fetchTodayPunches()), requestedAt };
+    },
+  });
   const routesQ = useQuery({ queryKey: ['hr', 'routes', todayIso()], queryFn: fetchRoutes });
   const sessionQ = useQuery({ queryKey: ['hr', 'session', todayIso()], queryFn: fetchWorkSession });
   // Maestro de rostros: el rostro registrado de ESTA sesión (varios empleados comparten celular).
@@ -93,8 +101,8 @@ export function AttendancePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sentCount]);
   const marks = useMemo(
-    () => mergeMarks(punchesQ.data?.value ?? [], entries, today, punchesQ.data && !punchesQ.data.fromCache ? punchesQ.dataUpdatedAt : 0),
-    [punchesQ.data, punchesQ.dataUpdatedAt, entries, today],
+    () => mergeMarks(punchesQ.data?.value ?? [], entries, today, punchesQ.data && !punchesQ.data.fromCache ? punchesQ.data.requestedAt : 0),
+    [punchesQ.data, entries, today],
   );
 
   const marked = new Set(marks.keys());

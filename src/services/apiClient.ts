@@ -8,12 +8,15 @@ import { supabaseRefresh } from './supabaseAuth';
 export class ApiException extends Error {
   readonly statusCode: number | null;
   readonly code: string | null;
+  /** `details` del cuerpo del error (p. ej. `expected_type` de MARCACION_FUERA_DE_SECUENCIA). */
+  readonly details: Record<string, unknown> | null;
 
-  constructor(message: string, statusCode: number | null = null, code: string | null = null) {
+  constructor(message: string, statusCode: number | null = null, code: string | null = null, details: Record<string, unknown> | null = null) {
     super(message);
     this.name = 'ApiException';
     this.statusCode = statusCode;
     this.code = code;
+    this.details = details;
   }
 
   get isAuth() {
@@ -216,7 +219,8 @@ class ApiClient {
     const map = asMap(body);
     const message =
       asStringOrNull(map.message) ?? asStringOrNull(map.error) ?? defaultMessage(response.status);
-    throw new ApiException(message, response.status, asStringOrNull(map.code));
+    const details = map.details && typeof map.details === 'object' ? (map.details as Record<string, unknown>) : null;
+    throw new ApiException(message, response.status, asStringOrNull(map.code), details);
   }
 }
 

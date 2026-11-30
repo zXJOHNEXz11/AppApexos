@@ -1,4 +1,20 @@
 import { ApiException } from '../services/apiClient';
+
+const PUNCH_ORDER = ['entrada', 'inicio_almuerzo', 'fin_almuerzo', 'salida'];
+
+/**
+ * ¿El servidor rechazó la marcación porque ESE paso ya está registrado? Sí cuando la
+ * jornada ya está completa, o cuando la siguiente permitida es un paso POSTERIOR al que se
+ * envía. Si la siguiente es un paso anterior (falta algo antes), es un rechazo real.
+ */
+export function punchAlreadyRegistered(entry: { payload?: Record<string, unknown> | null }, e: ApiException): boolean {
+  if (e.statusCode !== 409) return false;
+  if (e.code === 'JORNADA_COMPLETA') return true;
+  if (e.code !== 'MARCACION_FUERA_DE_SECUENCIA') return false;
+  const sentIdx = PUNCH_ORDER.indexOf(String(entry.payload?.type ?? ''));
+  const expectedIdx = PUNCH_ORDER.indexOf(String(e.details?.expected_type ?? ''));
+  return sentIdx >= 0 && expectedIdx > sentIdx;
+}
 import { db, logSync, type OutboxEntry } from '../storage/db';
 import { fileIdsOf, outboxDao } from './outboxDao';
 import { MissingFileError, type OutboxSender } from './sender';
@@ -162,6 +178,15 @@ export class OutboxSyncer {
           // objetivo de la operación se cumple. Se da por enviada.
           if (e.code === 'SERVICE_EVIDENCE_ALREADY_CAPTURED') {
             await outboxDao.markSent(entry.id!);
+            sent++;
+            continue;
+          }
+          // Marcación cuyo paso el servidor YA tiene (p. ej. se marcó dos veces la salida a
+          // almuerzo y responde "la siguiente permitida es fin_almuerzo"): el objetivo ya se
+          // cumplió. Se da por enviada para no dejarla fallida ni bloquear las de atrás.
+          if (entry.kind === 'marcacion' && punchAlreadyRegistered(entry, e)) {
+            await outboxDao.markSent(entry.id!);
+            await logSync('info', `Marcación ya registrada en el servidor: ${e.message}`, entry.clientUuid);
             sent++;
             continue;
           }
