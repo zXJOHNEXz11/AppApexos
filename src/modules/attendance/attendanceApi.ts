@@ -8,19 +8,25 @@ export type PunchType = 'entrada' | 'inicio_almuerzo' | 'fin_almuerzo' | 'salida
 
 export const PUNCHES: { type: PunchType; title: string; hint: string; icon: 'fingerprint' | 'food' | 'restore' | 'logout'; gradient: string }[] = [
   { type: 'entrada', title: 'Inicio jornada', hint: 'Marca tu entrada con selfie', icon: 'fingerprint', gradient: 'teal' },
-  { type: 'inicio_almuerzo', title: 'Salida almuerzo', hint: 'Disponible después de la entrada', icon: 'food', gradient: 'blue' },
-  { type: 'fin_almuerzo', title: 'Retorno almuerzo', hint: 'Disponible después de la salida', icon: 'restore', gradient: 'violet' },
-  { type: 'salida', title: 'Fin jornada', hint: 'Disponible al terminar la jornada', icon: 'logout', gradient: 'amber' },
+  { type: 'inicio_almuerzo', title: 'Salida almuerzo', hint: 'Disponible después del inicio de jornada', icon: 'food', gradient: 'blue' },
+  { type: 'fin_almuerzo', title: 'Retorno almuerzo', hint: 'Disponible después de la salida a almuerzo', icon: 'restore', gradient: 'violet' },
+  { type: 'salida', title: 'Fin jornada', hint: 'Disponible después del retorno de almuerzo', icon: 'logout', gradient: 'amber' },
 ];
 
-/** Orden permitido (igual que `_available` en Flutter). */
+/**
+ * Orden permitido: EXACTAMENTE la escalera del servidor (apps/api hr/service.js
+ * `nextPunchType`): entrada → inicio_almuerzo → fin_almuerzo → salida. Antes la app dejaba
+ * marcar la salida justo después de la entrada (como el APK) y el servidor la rechazaba con
+ * "La siguiente marcación permitida es inicio_almuerzo". Solo se habilita el siguiente paso.
+ */
+export const PUNCH_LADDER: PunchType[] = ['entrada', 'inicio_almuerzo', 'fin_almuerzo', 'salida'];
+
+export function nextPunch(marked: Set<PunchType>): PunchType | null {
+  return PUNCH_LADDER.find((t) => !marked.has(t)) ?? null;
+}
+
 export function isAvailable(type: PunchType, marked: Set<PunchType>): boolean {
-  switch (type) {
-    case 'entrada': return true;
-    case 'inicio_almuerzo': return marked.has('entrada');
-    case 'fin_almuerzo': return marked.has('inicio_almuerzo');
-    case 'salida': return marked.has('entrada');
-  }
+  return nextPunch(marked) === type;
 }
 
 /**
