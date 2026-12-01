@@ -44,6 +44,32 @@ describe('historial: horas laboradas diurnas y nocturnas', () => {
     expect(s.days[0]).toMatchObject({ workedMinutes: 270, dayMinutes: 60, nightMinutes: 210, lunchMinutes: 30 });
   });
 
+  it('varios ciclos el mismo día (dos mallas): se suma cada tramo, no se cuenta lo del medio como almuerzo', () => {
+    const s = summarizeHistory([
+      // Ciclo 1 (malla A): 11:24 → 11:30 con almuerzo 11:25-11:26.
+      p('2026-11-30', 'entrada', '11:24'),
+      p('2026-11-30', 'inicio_almuerzo', '11:25'),
+      p('2026-11-30', 'fin_almuerzo', '11:26'),
+      p('2026-11-30', 'salida', '11:30'),
+      // Ciclo 2 (malla B): 13:00 → 20:52 con almuerzo 16:00-16:30.
+      p('2026-11-30', 'entrada', '13:00'),
+      p('2026-11-30', 'inicio_almuerzo', '16:00'),
+      p('2026-11-30', 'fin_almuerzo', '16:30'),
+      p('2026-11-30', 'salida', '20:52', 217),
+    ]);
+    // 1 + 4 + (180 + 262) = 447 min; almuerzo 1 + 30 = 31; nocturnas 19:00-20:52 = 112.
+    expect(s.days[0]).toMatchObject({ entrada: '11:24', salida: '20:52', workedMinutes: 447, lunchMinutes: 31, cycles: 2, nightMinutes: 112, dayMinutes: 335, open: false, extraMinutes: 217 });
+  });
+
+  it('un ciclo cerrado y otro abierto: cuenta lo cerrado y avisa que quedó abierta', () => {
+    const s = summarizeHistory([
+      p('2026-11-30', 'entrada', '08:00'),
+      p('2026-11-30', 'salida', '10:00'),
+      p('2026-11-30', 'entrada', '14:00'),
+    ]);
+    expect(s.days[0]).toMatchObject({ workedMinutes: 120, open: true });
+  });
+
   it('franja nocturna 19:00 a 06:00', () => {
     expect(nightMinutesIn(18 * 60, 20 * 60)).toBe(60);
     expect(nightMinutesIn(5 * 60, 7 * 60)).toBe(60);

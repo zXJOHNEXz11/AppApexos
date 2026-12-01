@@ -128,6 +128,9 @@ const pastPunches = [
   [2, 'entrada', '07:05', 0], [2, 'inicio_almuerzo', '12:00', 0], [2, 'fin_almuerzo', '12:45', 0], [2, 'salida', '17:02', 0],
   [3, 'entrada', '07:00', 0],
   [9, 'entrada', '07:10', 0], [9, 'salida', '17:40', 40],
+  // Dos jornadas el mismo dia (dos mallas): las horas se suman por tramo.
+  [4, 'entrada', '11:24', 0], [4, 'inicio_almuerzo', '11:25', 0], [4, 'fin_almuerzo', '11:26', 0], [4, 'salida', '11:30', 0],
+  [4, 'entrada', '13:00', 0], [4, 'inicio_almuerzo', '16:00', 0], [4, 'fin_almuerzo', '16:30', 0], [4, 'salida', '20:52', 217],
   [5, 'entrada', '14:00', 0], [5, 'inicio_almuerzo', '19:30', 0], [5, 'fin_almuerzo', '20:00', 0], [5, 'salida', '22:30', 0],
 ].map(([offset, tipo, hora, extra]) => ({ tipo, hora, fecha: dayIso(offset), minutos_extra: extra }));
 const tokens = new Map();

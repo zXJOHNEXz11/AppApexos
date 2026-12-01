@@ -77,8 +77,9 @@ export function PunchHistory() {
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold">{formatDate(calendarDay(d.date))}</p>
                       <p className="text-[12.5px] text-muted">
-                        {hhmm(d.entrada)} – {d.salida ? hhmm(d.salida) : 'sin fin'}
+                        {hhmm(d.entrada)} – {d.salida && !d.open ? hhmm(d.salida) : 'sin fin'}
                         {d.lunchMinutes ? ` · almuerzo ${formatDuration(d.lunchMinutes)}` : ''}
+                        {d.cycles > 1 ? ` · ${d.cycles} jornadas` : ''}
                       </p>
                     </div>
                     <div className="text-right">
@@ -106,7 +107,7 @@ export function PunchHistory() {
             </div>
           )}
           <p className="text-[11.5px] leading-relaxed text-faint">
-            Las horas se calculan con tus marcas (entrada a fin, menos el almuerzo). Nocturnas: de 7:00 p.m. a 6:00 a.m., la franja por defecto de la nómina. La liquidación oficial (recargos y extras) la hace talento humano.
+            Las horas se calculan con tus marcas (entrada a fin, menos el almuerzo; si marcaste varias jornadas el mismo día, se suman). Nocturnas: de 7:00 p.m. a 6:00 a.m., la franja por defecto de la nómina. La liquidación oficial (recargos y extras) la hace talento humano.
           </p>
         </>
       )}

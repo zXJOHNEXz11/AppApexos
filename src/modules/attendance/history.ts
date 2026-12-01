@@ -26,6 +26,8 @@ export interface HistoryDay {
   dayMinutes: number | null;
   nightMinutes: number | null;
   lunchMinutes: number | null;
+  /** Ciclos entrada → fin del día (más de uno si marcó en varias mallas). */
+  cycles: number;
   extraMinutes: number;
   /** Tiene entrada pero no fin: jornada sin cerrar. */
   open: boolean;
@@ -59,9 +61,13 @@ export function nightMinutesIn(start: number, end: number, nightStart = NIGHT_ST
 }
 
 /**
- * Resumen del historial con las marcas del día: horas laboradas (entrada → fin, menos el
- * almuerzo) separadas en diurnas y nocturnas. Un fin más temprano que la entrada se toma
- * como jornada que pasó la medianoche. Las extras son las que registró el servidor.
+ * Resumen del historial con las marcas del día: horas laboradas separadas en diurnas y
+ * nocturnas. Las marcas se recorren EN ORDEN y se suma cada tramo trabajado
+ * (entrada → salida a almuerzo, retorno → fin, entrada → fin). Un día puede tener varios
+ * ciclos (el servidor lleva la secuencia por malla): antes se tomaba la primera salida a
+ * almuerzo y el último retorno, y todo lo del medio se contaba como almuerzo.
+ * Una marca más temprana que la primera entrada se toma como jornada que pasó la medianoche.
+ * Las extras son las que registró el servidor.
  */
 export function summarizeHistory(punches: HistoryPunch[]): HistorySummary {
   const byDay = new Map<string, HistoryPunch[]>();
@@ -72,24 +78,51 @@ export function summarizeHistory(punches: HistoryPunch[]): HistorySummary {
   const days: HistoryDay[] = [...byDay.entries()]
     .sort(([a], [b]) => b.localeCompare(a))
     .map(([date, list]) => {
-      const first = (t: PunchType) => list.filter((p) => p.type === t).map((p) => p.time).sort()[0] ?? null;
-      const last = (t: PunchType) => list.filter((p) => p.type === t).map((p) => p.time).sort().pop() ?? null;
-      const entrada = first('entrada');
-      const salida = last('salida');
-      const start = minutes(entrada);
-      let end = minutes(salida);
-      if (start !== null && end !== null && end <= start) end += 1440; // pasó la medianoche
-      let lunchStart = minutes(first('inicio_almuerzo'));
-      let lunchEnd = minutes(last('fin_almuerzo'));
-      if (start !== null && lunchStart !== null && lunchStart < start) lunchStart += 1440;
-      if (start !== null && lunchEnd !== null && lunchEnd < start) lunchEnd += 1440;
-      const lunchOk = lunchStart !== null && lunchEnd !== null && lunchEnd > lunchStart && (end === null || lunchEnd <= end);
-      const lunchMinutes = lunchOk ? lunchEnd! - lunchStart! : null;
+      const valid = list.filter((p) => minutes(p.time) !== null);
+      const entradas = valid.filter((p) => p.type === 'entrada').map((p) => minutes(p.time)!);
+      const anchor = entradas.length ? Math.min(...entradas) : 0;
+      // Minuto del día; lo anterior a la primera entrada pasó la medianoche.
+      const at = (p: HistoryPunch) => {
+        const m = minutes(p.time)!;
+        return m < anchor ? m + 1440 : m;
+      };
+      const ORDER: Record<PunchType, number> = { entrada: 0, inicio_almuerzo: 1, fin_almuerzo: 2, salida: 3 };
+      const ordered = [...valid].sort((a, b) => at(a) - at(b) || ORDER[a.type] - ORDER[b.type]);
+
+      const segments: [number, number][] = [];
+      let lunchMinutes = 0;
+      let hasLunch = false;
+      let state: 'fuera' | 'trabajando' | 'almuerzo' = 'fuera';
+      let since = 0;
+      let cycles = 0;
+      for (const p of ordered) {
+        const t = at(p);
+        if (p.type === 'entrada' && state === 'fuera') {
+          cycles++;
+          state = 'trabajando';
+          since = t;
+        } else if (p.type === 'inicio_almuerzo' && state === 'trabajando') {
+          segments.push([since, t]);
+          state = 'almuerzo';
+          since = t;
+        } else if (p.type === 'fin_almuerzo' && state === 'almuerzo') {
+          lunchMinutes += t - since;
+          hasLunch = true;
+          state = 'trabajando';
+          since = t;
+        } else if (p.type === 'salida' && state !== 'fuera') {
+          if (state === 'trabajando') segments.push([since, t]);
+          state = 'fuera';
+        }
+      }
+      const salidas = ordered.filter((p) => p.type === 'salida');
+      const entrada = ordered.find((p) => p.type === 'entrada')?.time ?? null;
+      const salida = salidas.length ? salidas[salidas.length - 1].time : null;
+      const closed = entrada !== null && salida !== null;
 
       let workedMinutes: number | null = null;
       let nightMinutes: number | null = null;
-      if (start !== null && end !== null) {
-        const segments: [number, number][] = lunchOk ? [[start, lunchStart!], [lunchEnd!, end]] : [[start, end]];
+      if (closed) {
         workedMinutes = segments.reduce((n, [a, b]) => n + Math.max(0, b - a), 0);
         nightMinutes = segments.reduce((n, [a, b]) => n + nightMinutesIn(a, b), 0);
       }
@@ -100,9 +133,11 @@ export function summarizeHistory(punches: HistoryPunch[]): HistorySummary {
         workedMinutes,
         nightMinutes,
         dayMinutes: workedMinutes === null ? null : workedMinutes - (nightMinutes ?? 0),
-        lunchMinutes,
+        lunchMinutes: hasLunch ? lunchMinutes : null,
+        cycles,
         extraMinutes: list.reduce((n, p) => n + Math.max(0, p.extraMinutes || 0), 0),
-        open: entrada !== null && salida === null,
+        // Abierta: tiene entrada y el último ciclo no se cerró con fin de jornada.
+        open: entrada !== null && state !== 'fuera',
       };
     });
   return {
