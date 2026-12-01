@@ -2,13 +2,14 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useFeedback } from '../../components/feedback';
 import { Icon } from '../../components/Icon';
 import { GradientTile, PrimaryButton, Spinner } from '../../components/ui';
-import { platformAuthenticatorAvailable, quickLoginUsers, type QuickLoginUser } from '../../services/webauthn';
+import { forgetQuickLogin, platformAuthenticatorAvailable, quickLoginUsers, type QuickLoginUser } from '../../services/webauthn';
+import { db } from '../../storage/db';
 import { useAuth } from './AuthProvider';
 
 /** Inicio de sesión (port de `login_screen.dart`). */
 export function LoginPage() {
   const { login, loginWithFingerprint, busy, error, clearError } = useAuth();
-  const { toast } = useFeedback();
+  const { toast, confirm } = useFeedback();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [show, setShow] = useState(false);
@@ -34,6 +35,29 @@ export function LoginPage() {
     const ok = await loginWithFingerprint(who);
     setEntering(null);
     if (!ok) void loadQuick(); // si la llave fue restablecida, su botón desaparece
+  };
+
+  // Quita a una persona de los ingresos con huella de ESTE celular. No borra su cuenta ni su
+  // huella en el servidor: puede volver a entrar con correo y clave y registrar la huella de nuevo.
+  const removeQuick = async (who: QuickLoginUser) => {
+    const pending = await db.outbox
+      .where('userId')
+      .equals(String(who.userId))
+      .filter((e) => e.status !== 'enviada')
+      .count()
+      .catch(() => 0);
+    const ok = await confirm({
+      title: 'Quitar de este celular',
+      message:
+        `${who.name} ya no aparecerá en "Entrar con huella" en este celular.\n\nNo se borra su cuenta ni sus marcaciones: puede volver a entrar con su correo y clave.` +
+        (pending ? `\n\nOjo: tiene ${pending} operación(es) sin enviar en este celular. Se envían cuando vuelva a entrar aquí con su correo y clave.` : ''),
+      confirm: 'Quitar',
+      danger: true,
+    });
+    if (!ok) return;
+    await forgetQuickLogin(who.userId);
+    await loadQuick();
+    toast(`${who.name} se quitó de este celular.`, 'ok');
   };
 
   // Un "Tu sesión expiró" pendiente se muestra una sola vez.
@@ -69,21 +93,31 @@ export function LoginPage() {
             <span className="mb-2 block text-[13px] font-semibold text-muted">Entrar con huella</span>
             <div className="flex flex-col gap-2.5">
               {quick.map((q) => (
-                <button
-                  key={q.userId}
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void enterWithFingerprint(q)}
-                  className="panel flex w-full items-center gap-3 p-3 text-left active:opacity-80 disabled:opacity-60"
-                  aria-label={`Entrar como ${q.name} con huella`}
-                >
-                  <GradientTile icon="fingerprint" size={44} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px] font-bold">{q.name}</span>
-                    {q.email && <span className="block truncate text-[12.5px] text-muted">{q.email}</span>}
-                  </span>
-                  {entering === q.userId ? <Spinner size={18} /> : <Icon name="chevron" size={18} className="text-faint" />}
-                </button>
+                <div key={q.userId} className="panel flex w-full items-center">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void enterWithFingerprint(q)}
+                    className="flex min-w-0 flex-1 items-center gap-3 p-3 text-left active:opacity-80 disabled:opacity-60"
+                    aria-label={`Entrar como ${q.name} con huella`}
+                  >
+                    <GradientTile icon="fingerprint" size={44} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-bold">{q.name}</span>
+                      {q.email && <span className="block truncate text-[12.5px] text-muted">{q.email}</span>}
+                    </span>
+                    {entering === q.userId ? <Spinner size={18} /> : <Icon name="chevron" size={18} className="text-faint" />}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || entering !== null}
+                    onClick={() => void removeQuick(q)}
+                    className="flex h-14 w-12 shrink-0 items-center justify-center border-l border-line text-faint active:text-bad disabled:opacity-50"
+                    aria-label={`Quitar a ${q.name} de este celular`}
+                  >
+                    <Icon name="trash" size={18} />
+                  </button>
+                </div>
               ))}
             </div>
             <div className="mt-6 flex items-center gap-3 text-[12.5px] text-faint">
