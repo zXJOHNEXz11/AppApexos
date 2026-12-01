@@ -57,9 +57,15 @@ export function PunchHistory() {
             <Stat label="Horas nocturnas" value={formatDuration(summary.nightMinutes)} tone={summary.nightMinutes > 0 ? 'text-violet' : undefined} hint="7:00 p.m. – 6:00 a.m." />
           </div>
           {summary.extraMinutes > 0 && (
-            <p className="text-[12.5px] text-muted">
-              Extras registradas por el servidor en el rango: <b className="text-warn">{formatDuration(summary.extraMinutes)}</b>
-            </p>
+            <>
+              <div className="grid grid-cols-2 gap-2.5">
+                <Stat label="Extras diurnas" value={formatDuration(summary.extraDayMinutes)} tone={summary.extraDayMinutes > 0 ? 'text-warn' : undefined} hint="6:00 a.m. – 7:00 p.m." />
+                <Stat label="Extras nocturnas" value={formatDuration(summary.extraNightMinutes)} tone={summary.extraNightMinutes > 0 ? 'text-violet' : undefined} hint="7:00 p.m. – 6:00 a.m." />
+              </div>
+              <p className="text-[12.5px] text-muted">
+                Total extras registradas por el servidor: <b className="text-warn">{formatDuration(summary.extraMinutes)}</b>
+              </p>
+            </>
           )}
           {summary.openDays > 0 && (
             <InfoBox tone="warn" icon="alert">
@@ -101,13 +107,19 @@ export function PunchHistory() {
                       </span>
                     </div>
                   )}
-                  {d.extraMinutes > 0 && <p className="mt-1.5 text-[12px] font-semibold text-warn">+{formatDuration(d.extraMinutes)} extra registradas</p>}
+                  {d.extraMinutes > 0 && (
+                    <p className="mt-1.5 text-[12px] font-semibold text-warn">
+                      +{formatDuration(d.extraMinutes)} extra
+                      <span className="font-normal text-muted"> · diurnas </span>{formatDuration(d.extraDayMinutes)}
+                      <span className="font-normal text-muted"> · nocturnas </span><span className="text-violet">{formatDuration(d.extraNightMinutes)}</span>
+                    </p>
+                  )}
                 </Panel>
               ))}
             </div>
           )}
           <p className="text-[11.5px] leading-relaxed text-faint">
-            Las horas se calculan con tus marcas (entrada a fin, menos el almuerzo; si marcaste varias jornadas el mismo día, se suman). Nocturnas: de 7:00 p.m. a 6:00 a.m., la franja por defecto de la nómina. La liquidación oficial (recargos y extras) la hace talento humano.
+            Las horas se calculan con tus marcas (entrada a fin, menos el almuerzo; si marcaste varias jornadas el mismo día, se suman). Nocturnas: de 7:00 p.m. a 6:00 a.m., la franja por defecto de la nómina. Las extras las registra el servidor al marcar el fin (tiempo después del fin de tu malla) y aquí se separan en diurnas y nocturnas. La liquidación oficial (recargos y extras) la hace talento humano.
           </p>
         </>
       )}

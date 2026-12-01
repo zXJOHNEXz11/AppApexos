@@ -70,6 +70,27 @@ describe('historial: horas laboradas diurnas y nocturnas', () => {
     expect(s.days[0]).toMatchObject({ workedMinutes: 120, open: true });
   });
 
+  it('las extras del servidor se separan en diurnas y nocturnas (tramo que termina en el fin)', () => {
+    const s = summarizeHistory([
+      p('2026-11-30', 'entrada', '11:24'),
+      p('2026-11-30', 'inicio_almuerzo', '11:25'),
+      p('2026-11-30', 'fin_almuerzo', '20:51'),
+      p('2026-11-30', 'salida', '20:52', 217),
+      // Extra que pasa la medianoche: fin 01:00 con 2 h extra (23:00-01:00), todas nocturnas.
+      p('2026-11-28', 'entrada', '15:00'),
+      p('2026-11-28', 'salida', '01:00', 120),
+      // Extra temprano en la mañana: fin 06:30 con 1 h extra (05:30-06:00 nocturna, 06:00-06:30 diurna).
+      p('2026-11-27', 'entrada', '22:00'),
+      p('2026-11-27', 'salida', '06:30', 60),
+    ]);
+    const day = (d: string) => s.days.find((x) => x.date === d)!;
+    // 17:15 → 19:00 diurnas (1 h 45) y 19:00 → 20:52 nocturnas (1 h 52).
+    expect(day('2026-11-30')).toMatchObject({ extraMinutes: 217, extraDayMinutes: 105, extraNightMinutes: 112 });
+    expect(day('2026-11-28')).toMatchObject({ extraMinutes: 120, extraDayMinutes: 0, extraNightMinutes: 120 });
+    expect(day('2026-11-27')).toMatchObject({ extraMinutes: 60, extraDayMinutes: 30, extraNightMinutes: 30 });
+    expect(s).toMatchObject({ extraMinutes: 397, extraDayMinutes: 135, extraNightMinutes: 262 });
+  });
+
   it('franja nocturna 19:00 a 06:00', () => {
     expect(nightMinutesIn(18 * 60, 20 * 60)).toBe(60);
     expect(nightMinutesIn(5 * 60, 7 * 60)).toBe(60);

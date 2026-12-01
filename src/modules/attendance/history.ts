@@ -29,6 +29,9 @@ export interface HistoryDay {
   /** Ciclos entrada → fin del día (más de uno si marcó en varias mallas). */
   cycles: number;
   extraMinutes: number;
+  /** Extras del servidor separadas por franja (el tramo extra termina en la marca de fin). */
+  extraDayMinutes: number;
+  extraNightMinutes: number;
   /** Tiene entrada pero no fin: jornada sin cerrar. */
   open: boolean;
 }
@@ -40,6 +43,8 @@ export interface HistorySummary {
   dayMinutes: number;
   nightMinutes: number;
   extraMinutes: number;
+  extraDayMinutes: number;
+  extraNightMinutes: number;
   openDays: number;
 }
 
@@ -120,6 +125,20 @@ export function summarizeHistory(punches: HistoryPunch[]): HistorySummary {
       const salida = salidas.length ? salidas[salidas.length - 1].time : null;
       const closed = entrada !== null && salida !== null;
 
+      // Extras: el servidor guarda los minutos en la marca. En el fin, el tramo extra es
+      // [fin - extra, fin] (de la hora de fin de la malla a la marca); en la entrada, [entrada, entrada + extra].
+      let extraNightMinutes = 0;
+      let extraTotal = 0;
+      for (const p of ordered) {
+        const extra = Math.max(0, Math.round(p.extraMinutes || 0));
+        if (!extra) continue;
+        extraTotal += extra;
+        const t = at(p);
+        let [a, b] = p.type === 'entrada' ? [t, t + extra] : [t - extra, t];
+        if (a < 0) { a += 1440; b += 1440; }
+        extraNightMinutes += nightMinutesIn(a, b);
+      }
+
       let workedMinutes: number | null = null;
       let nightMinutes: number | null = null;
       if (closed) {
@@ -135,7 +154,9 @@ export function summarizeHistory(punches: HistoryPunch[]): HistorySummary {
         dayMinutes: workedMinutes === null ? null : workedMinutes - (nightMinutes ?? 0),
         lunchMinutes: hasLunch ? lunchMinutes : null,
         cycles,
-        extraMinutes: list.reduce((n, p) => n + Math.max(0, p.extraMinutes || 0), 0),
+        extraMinutes: extraTotal,
+        extraDayMinutes: extraTotal - extraNightMinutes,
+        extraNightMinutes,
         // Abierta: tiene entrada y el último ciclo no se cerró con fin de jornada.
         open: entrada !== null && state !== 'fuera',
       };
@@ -147,6 +168,8 @@ export function summarizeHistory(punches: HistoryPunch[]): HistorySummary {
     dayMinutes: days.reduce((n, d) => n + (d.dayMinutes ?? 0), 0),
     nightMinutes: days.reduce((n, d) => n + (d.nightMinutes ?? 0), 0),
     extraMinutes: days.reduce((n, d) => n + d.extraMinutes, 0),
+    extraDayMinutes: days.reduce((n, d) => n + d.extraDayMinutes, 0),
+    extraNightMinutes: days.reduce((n, d) => n + d.extraNightMinutes, 0),
     openDays: days.filter((d) => d.open).length,
   };
 }
