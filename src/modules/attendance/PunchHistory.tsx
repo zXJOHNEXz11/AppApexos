@@ -53,8 +53,8 @@ export function PunchHistory() {
           <div className="grid grid-cols-2 gap-2.5">
             <Stat label="Días trabajados" value={String(summary.daysWorked)} />
             <Stat label="Horas laboradas" value={formatDuration(summary.workedMinutes)} />
-            <Stat label="Horas diurnas" value={formatDuration(summary.dayMinutes)} hint="6:00 a.m. – 7:00 p.m." />
-            <Stat label="Horas nocturnas" value={formatDuration(summary.nightMinutes)} tone={summary.nightMinutes > 0 ? 'text-violet' : undefined} hint="7:00 p.m. – 6:00 a.m." />
+            <Stat label="Laboradas diurnas" value={formatDuration(summary.dayMinutes)} hint="6:00 a.m. – 7:00 p.m." />
+            <Stat label="Laboradas nocturnas" value={formatDuration(summary.nightMinutes)} tone={summary.nightMinutes > 0 ? 'text-violet' : undefined} hint="7:00 p.m. – 6:00 a.m." />
           </div>
           {summary.extraMinutes > 0 && (
             <>
