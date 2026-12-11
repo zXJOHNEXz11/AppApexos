@@ -272,6 +272,18 @@ describe('OutboxSyncer', () => {
     expect(await db.files.get('f1')).toBeUndefined();
   });
 
+  it('al bajar las órdenes, lo pendiente de una solicitud que ya no está se marca fallida sin esperar el 404', async () => {
+    await outboxDao.enqueue(OutboxRequests.execution(1, 10), USER); // solicitud 10 ya no está
+    await outboxDao.enqueue(OutboxRequests.execution(1, 11), USER); // sigue en la orden
+    await outboxDao.enqueue(OutboxRequests.execution(2, 20), USER); // orden que no vino en la lista
+    const n = await outboxDao.markItemsGone([{ id: 1, items: [{ id: 11 }] }]);
+    expect(n).toBe(1);
+    const rows = await db.outbox.orderBy('id').toArray();
+    expect(rows.map((r) => r.status)).toEqual(['fallida', 'pendiente', 'pendiente']);
+    expect(rows[0].lastErrorCode).toBe('SERVICE_ORDER_ITEM_NOT_AVAILABLE');
+    expect(await outboxDao.discardFailed(USER)).toBe(1);
+  });
+
   it('un fallo que no es "ya no existe" no arrastra lo pendiente al descartar', async () => {
     const a = await outboxDao.enqueue(OutboxRequests.execution(1, 10), USER);
     await outboxDao.enqueue(OutboxRequests.execution(1, 11), USER);

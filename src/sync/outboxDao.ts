@@ -74,6 +74,27 @@ export const outboxDao = {
     return !giveUp;
   },
 
+  /**
+   * Con las órdenes RECIÉN bajadas del servidor: lo pendiente que apunta a una
+   * solicitud que ya no está en su orden (la quitaron o cambiaron) no se va a
+   * poder enviar nunca. Se marca fallida de una vez, con motivo claro, en vez
+   * de esperar a que el envío reciba el 404. Devuelve cuántas marcó.
+   */
+  async markItemsGone(fresh: { id: number; items: { id: number }[] }[]): Promise<number> {
+    const itemsByOrder = new Map(fresh.map((o) => [o.id, new Set(o.items.map((i) => i.id))]));
+    const rows = await db.outbox.where('status').equals('pendiente').toArray();
+    const gone = rows.filter((e) => e.itemId !== 0 && itemsByOrder.has(e.orderId) && !itemsByOrder.get(e.orderId)!.has(e.itemId));
+    for (const e of gone) {
+      await db.outbox.update(e.id!, {
+        status: 'fallida',
+        lastError: 'Esa solicitud ya no existe en la orden (la quitaron o la cambiaron en el servidor).',
+        lastErrorCode: 'SERVICE_ORDER_ITEM_NOT_AVAILABLE',
+        nextAttemptAt: null,
+      });
+    }
+    return gone.length;
+  },
+
   /** Vuelve a la cola sin gastar intento (sesión caída). */
   requeue: (id: number) => db.outbox.update(id, { status: 'pendiente' }),
 

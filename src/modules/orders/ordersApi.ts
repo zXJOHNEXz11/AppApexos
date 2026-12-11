@@ -3,6 +3,7 @@ import { asMap, unwrapData, unwrapList } from '../../core/json';
 import { api, canUseCache } from '../../services/apiClient';
 import { cacheGet, cachePut } from '../../storage/cache';
 import { db } from '../../storage/db';
+import { outboxDao } from '../../sync/outboxDao';
 import { orderFromJson, questionFromJson, type OrderStatus, type SatisfactionQuestion, type ServiceOrder } from './model';
 
 const LIST_KEY = 'orders:list';
@@ -33,6 +34,7 @@ export async function fetchOrders(): Promise<OrdersResult> {
   try {
     const res = await api.get(Api.orders, { limit: '200' });
     const fresh = unwrapList(res).map(orderFromJson);
+    await outboxDao.markItemsGone(fresh);
     const pending = await ordersWithPendingOps();
     const local = new Map((cached?.value ?? []).map((o) => [o.id, o]));
     const merged = fresh.map((o) => (pending.has(o.id) && local.has(o.id) ? local.get(o.id)! : o));
