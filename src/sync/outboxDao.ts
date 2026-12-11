@@ -100,10 +100,31 @@ export const outboxDao = {
       .where({ status: 'fallida', userId })
       .modify({ status: 'pendiente', attempts: 0, nextAttemptAt: null, lastError: null, lastErrorCode: null }),
 
-  /** Descarta las fallidas y sus archivos. Lo enviado no se toca. */
+  /**
+   * Descarta las fallidas y sus archivos. Lo enviado no se toca. Si la fallida
+   * es por "la solicitud/orden ya no existe para este usuario", lo que espera
+   * detrás de ella (misma solicitud, o misma orden) es igual de imposible de
+   * enviar: se descarta junto, para no tener que borrarlo una por una.
+   */
   async discardFailed(userId: string): Promise<number> {
     return db.transaction('rw', db.outbox, db.files, async () => {
-      const rows = await db.outbox.where({ status: 'fallida', userId }).toArray();
+      const all = await db.outbox.where('userId').equals(userId).toArray();
+      const rows = all.filter((e) => e.status === 'fallida');
+      const gone = rows.filter((e) => e.lastErrorCode != null && UNAVAILABLE_CODES.has(e.lastErrorCode));
+      const goneItems = new Set(gone.filter((e) => e.itemId !== 0).map((e) => e.itemId));
+      const goneOrders = new Set(gone.filter((e) => e.itemId === 0 && e.orderId !== 0).map((e) => e.orderId));
+      const ids = new Set(rows.map((r) => r.id!));
+      for (const e of all) {
+        if (ids.has(e.id!) || (e.status !== 'pendiente' && e.status !== 'enviando')) continue;
+        const behind =
+          (e.itemId !== 0 && goneItems.has(e.itemId)) ||
+          (e.orderId !== 0 && goneOrders.has(e.orderId)) ||
+          (e.orderId !== 0 && gone.some((g) => g.orderId === e.orderId && g.itemId === 0));
+        if (behind) {
+          rows.push(e);
+          ids.add(e.id!);
+        }
+      }
       await deleteFilesOf(rows);
       await db.outbox.bulkDelete(rows.map((r) => r.id!));
       return rows.length;
@@ -124,6 +145,9 @@ export const outboxDao = {
     });
   },
 };
+
+/** Respuestas 404 del servidor que significan "esto ya no existe para ti": no se arregla reintentando. */
+export const UNAVAILABLE_CODES = new Set(['SERVICE_ORDER_ITEM_NOT_AVAILABLE', 'SERVICE_ORDER_NOT_AVAILABLE']);
 
 async function deleteFilesOf(rows: OutboxEntry[]) {
   const ids = new Set<string>();

@@ -253,6 +253,31 @@ describe('OutboxSyncer', () => {
     expect(await outboxDao.discardFailed(USER)).toBe(1);
     expect((await db.outbox.toArray()).map((x) => x.status)).toEqual(['pendiente']);
   });
+
+  it('si la solicitud ya no existe para el usuario (404), descartar también quita lo que espera detrás; otra solicitud queda', async () => {
+    const { sender, syncer: s } = setup();
+    sender.handler = async (e) => {
+      if (e.kind === 'inspeccion') throw new ApiException('La solicitud no pertenece a esta orden o empresa.', 404, 'SERVICE_ORDER_ITEM_NOT_AVAILABLE');
+      return {};
+    };
+    await file('f1');
+    await outboxDao.enqueue(OutboxRequests.inspection({ orderId: 1, itemId: 10, clientUuid: 'i1', decision: 'armable', items: [] }), USER);
+    await outboxDao.enqueue(photo(1, 10, 'f1'), USER);
+    await outboxDao.enqueue(OutboxRequests.execution(1, 10), USER);
+    await outboxDao.enqueue(OutboxRequests.execution(2, 20), USER);
+    await s.drain();
+    expect(await outboxDao.discardFailed(USER)).toBe(3);
+    const left = await db.outbox.toArray();
+    expect(left.map((x) => x.itemId)).toEqual([20]);
+    expect(await db.files.get('f1')).toBeUndefined();
+  });
+
+  it('un fallo que no es "ya no existe" no arrastra lo pendiente al descartar', async () => {
+    const a = await outboxDao.enqueue(OutboxRequests.execution(1, 10), USER);
+    await outboxDao.enqueue(OutboxRequests.execution(1, 11), USER);
+    await outboxDao.markFailed(a.id!, 'x', 'OTRO_ERROR');
+    expect(await outboxDao.discardFailed(USER)).toBe(1);
+  });
 });
 
 describe('ApiOutboxSender (payloads reales)', () => {

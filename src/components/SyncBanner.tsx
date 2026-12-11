@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { env } from '../config/env';
 import { OUTBOX_KIND_LABEL } from '../storage/db';
+import { UNAVAILABLE_CODES } from '../sync/outboxDao';
 import { outboxBannerMessage, useSync } from '../sync/SyncProvider';
 import { BottomSheet, useFeedback } from './feedback';
 import { Icon } from './Icon';
@@ -19,11 +20,14 @@ export function SyncBanner() {
   const failed = entries.filter((e) => e.status === 'fallida');
   const color = failedCount > 0 ? '#EF4444' : '#F59E0B';
   const first = failed[0];
+  const gone = failed.some((e) => e.lastErrorCode != null && UNAVAILABLE_CODES.has(e.lastErrorCode));
 
   const discard = async () => {
     const ok = await confirm({
       title: 'Descartar operaciones',
-      message: 'Se van a eliminar las operaciones que no se pudieron enviar. Lo que ya llegó al servidor no se toca.',
+      message: gone
+        ? 'Esa orden o solicitud ya no está disponible para ti en el servidor. Se van a eliminar también las operaciones que esperaban detrás de ella. Lo que ya llegó al servidor no se toca.'
+        : 'Se van a eliminar las operaciones que no se pudieron enviar. Lo que ya llegó al servidor no se toca.',
       confirm: 'Descartar',
       danger: true,
     });
@@ -64,7 +68,8 @@ export function SyncBanner() {
           <span className="text-[13px] font-semibold">{outboxBannerMessage(failedCount, openCount)}</span>
           {first && (
             <span className="mt-0.5 line-clamp-3 block text-[11.5px] text-ink">
-              {OUTBOX_KIND_LABEL[first.kind]}: {first.lastError}
+              {OUTBOX_KIND_LABEL[first.kind]}
+              {first.orderId !== 0 ? ` · orden ${first.orderId}` : ''}: {first.lastError}
             </span>
           )}
         </button>
