@@ -12,6 +12,7 @@ import {
 } from '../auth/user';
 import { useOrders } from '../orders/OrdersListPage';
 import { inTab } from '../orders/model';
+import { PushReminders } from './PushReminders';
 
 /** Inicio (port de `home_screen.dart`). */
 export function HomePage() {
@@ -63,7 +64,8 @@ export function NotificationsPage() {
     <div className="pb-nav">
       <TopBar title="Notificaciones" />
       <SyncBanner />
-      <div className="px-3 pt-3">
+      <div className="space-y-3 px-3 pt-3">
+        <PushReminders />
         <Panel className="flex items-center gap-3">
           <Icon name={failedCount ? 'alert' : openCount ? 'upload' : 'checkCircle'} className={failedCount ? 'text-bad' : openCount ? 'text-warn' : 'text-teal'} />
           <p className="text-sm">

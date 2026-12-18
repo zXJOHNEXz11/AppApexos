@@ -34,6 +34,12 @@ export const Api = {
   hrPreopActive: '/hr/self/preop/active',
   hrPreopSubmit: (id: number) => `/hr/self/preop/${id}/submit`,
 
+  /** Recordatorios push: llave pública, estado propio, suscripción del celular y aviso de prueba. */
+  pushConfig: '/push/config',
+  pushStatus: '/push/status',
+  pushSubscriptions: '/push/subscriptions',
+  pushTest: '/push/test',
+
   // Órdenes de servicio
   orders: '/services/orders',
   order: (id: number) => `/services/orders/${id}`,

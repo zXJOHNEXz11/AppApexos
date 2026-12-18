@@ -61,6 +61,8 @@ export default defineConfig(({ mode }) => {
           // La API NUNCA se cachea en el Service Worker: los datos offline
           // viven en IndexedDB con control explícito (usuario, vigencia).
           runtimeCaching: [],
+          // Recordatorios push: manejadores `push` y `notificationclick` (public/push-sw.js).
+          importScripts: ['push-sw.js'],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           // Sin skipWaiting: la versión nueva espera a que la app la aplique (al abrir, sola;
