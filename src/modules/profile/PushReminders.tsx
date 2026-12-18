@@ -10,7 +10,7 @@ import {
 export function PushReminders() {
   const { toast } = useFeedback();
   const [on, setOn] = useState(false);
-  const [serverOn, setServerOn] = useState<boolean | null>(null);
+  const [serverOn, setServerOn] = useState<boolean | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const support = pushSupport();
   const standalone = window.matchMedia('(display-mode: standalone)').matches;
@@ -21,7 +21,7 @@ export function PushReminders() {
       setOn((await currentSubscription()) != null);
       setServerOn((await fetchPushStatus()).enabled);
     } catch {
-      setServerOn(null);
+      setServerOn(false);
     }
   }, []);
   useEffect(() => { void refresh(); }, [refresh]);
