@@ -1,6 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { checkEnrollmentPhoto, compareSelfie, effectiveThreshold, FACE_MESSAGES, preloadFaceModel, type FaceCheck } from '../../services/face';
-import { enrollFace, fetchFaceEnrollment, type FaceEnrollment } from './faceApi';
+import { useQuery } from '@tanstack/react-query';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db } from '../../storage/db';
 import {
@@ -83,23 +81,14 @@ export function AttendancePage() {
   });
   const routesQ = useQuery({ queryKey: ['hr', 'routes', todayIso()], queryFn: fetchRoutes });
   const sessionQ = useQuery({ queryKey: ['hr', 'session', todayIso()], queryFn: fetchWorkSession });
-  // Maestro de rostros: el rostro registrado de ESTA sesión (varios empleados comparten celular).
-  const faceQ = useQuery({ queryKey: ['hr', 'face', user.id], queryFn: fetchFaceEnrollment });
-  const enrollment = faceQ.data?.value ?? null;
-  const [enrollOpen, setEnrollOpen] = useState(false);
-  const [checkingFace, setCheckingFace] = useState(false);
   // Huella ya confirmada al tocar Marcar (se pide ANTES de la selfie).
   const [proof, setProof] = useState<{ type: PunchType; at: Date; clientUuid: string; webauthn: Record<string, string> | null } | null>(null);
-  useEffect(() => {
-    if (enrollment?.enrolled) preloadFaceModel();
-  }, [enrollment?.enrolled]);
   // Huella: llave de ESTE usuario en ESTE celular, y vigente en el servidor.
   const localCred = useLiveQuery(() => db.device.get(`webauthn:${user.id}`), [user.id]);
   const credsQ = useQuery({ queryKey: ['hr', 'webauthn', user.id], queryFn: fetchOwnCredentials });
   const fingerprintReady = !!localCred && (credsQ.data ? credsQ.data.value.includes(localCred.credentialId) : true);
-  const faceReady = !!enrollment?.enrolled;
-  // La API de este ambiente aún no tiene huella/rostro: no se puede marcar desde la web móvil.
-  const identityMissing = isRouteMissing(faceQ.error) || isRouteMissing(credsQ.error);
+  // La API de este ambiente aún no tiene huella: no se puede marcar desde la web móvil.
+  const identityMissing = isRouteMissing(credsQ.error);
 
   const today = todayIso();
   const sentCount = entries.filter((e) => e.kind === 'marcacion' && e.status === 'enviada').length;
@@ -237,11 +226,7 @@ export function AttendancePage() {
       toast(IDENTITY_NOT_ENABLED, 'warn');
       return;
     }
-    // Para marcar se exigen las DOS pruebas: rostro registrado y huella en este celular.
-    if (!faceReady) {
-      toast('Para marcar, primero registra tu rostro (panel "Mi rostro").', 'warn');
-      return;
-    }
+    // Para marcar se exige la huella en este celular; la selfie solo queda como evidencia.
     if (fingerprintRequired && !fingerprintReady) {
       toast('Para marcar, primero registra tu huella en este celular (panel "Mi huella").', 'warn');
       return;
@@ -299,33 +284,6 @@ export function AttendancePage() {
       return;
     }
     setBusy(type);
-    // Rostro registrado: la selfie debe ser de la persona de esta sesión. Se compara aquí,
-    // al instante y sin señal; si no coincide se pide repetir y NO se marca.
-    // Si la selfie no se puede verificar contra la foto registrada, NO se marca (antes se
-    // dejaba pasar y solo el servidor la senalaba).
-    let faceCheck: FaceCheck | null = null;
-    if (face) {
-      if (!enrollment?.enrolled || !enrollment.embedding?.length) {
-        toast('No se encontró tu foto registrada para verificar la selfie. Revisa tu conexión y vuelve a abrir Mi jornada.', 'bad');
-        setBusy(null);
-        return;
-      }
-      setCheckingFace(true);
-      faceCheck = await compareSelfie(enrollment.embedding, face.blob, effectiveThreshold(enrollment.threshold));
-      setCheckingFace(false);
-      if (faceCheck.status !== 'coincide') {
-        const pct = faceCheck.similarity !== null ? ` (coincidencia ${Math.round(faceCheck.similarity * 100)}%; mínimo ${Math.round(faceCheck.threshold * 100)}%)` : '';
-        toast(
-          faceCheck.status === 'no_disponible'
-            ? 'No se pudo verificar tu selfie con tu foto registrada en este celular. Cierra y vuelve a abrir la app e intenta de nuevo.'
-            : FACE_MESSAGES[faceCheck.status] + pct,
-          'bad',
-        );
-        setSelfie(null);
-        setBusy(null);
-        return;
-      }
-    }
     const { at, clientUuid, webauthn } = p;
     setSelfieFor(null);
     try {
@@ -352,17 +310,15 @@ export function AttendancePage() {
           extraDetail: isTarget && asksSupport ? detail.trim() : null,
           selfieFileId: selfieFile?.id ?? null,
           extraEvidenceFileId: supportFile?.id ?? null,
-          faceCheck: faceCheck ? { ...faceCheck } : null,
           webauthn,
         }),
       ]);
       setProof(null);
       const title = PUNCHES.find((p) => p.type === type)!.title;
-      const verified = faceCheck?.status === 'coincide' ? ` Rostro verificado con tu foto registrada ✓ (coincidencia ${Math.round((faceCheck.similarity ?? 0) * 100)}%).` : '';
       toast(
         reading.outcome === 'fresh'
-          ? `${title} registrada.${verified} Se envía al servidor en cuanto haya señal.`
-          : `${title} registrada sin GPS confirmado: quedará señalada para auditoría.${verified}`,
+          ? `${title} registrada. Se envía al servidor en cuanto haya señal.`
+          : `${title} registrada sin GPS confirmado: quedará señalada para auditoría.`,
         reading.outcome === 'fresh' ? 'ok' : 'warn',
       );
       if (isTarget) {
@@ -413,18 +369,13 @@ export function AttendancePage() {
             <p className={`text-[13px] ${gps?.outcome === 'fresh' ? 'text-teal' : 'text-warn'}`}>
               {gps?.outcome === 'fresh' ? 'GPS validado para marcar' : gps?.fix ? 'GPS aproximado: la marcación quedará señalada' : 'Sin GPS: puedes marcar y quedará señalada'}
             </p>
-            <p className="mt-1.5 text-[12px] text-faint">
-              {enrollment?.enrolled
-                ? 'Tu identidad se verifica comparando cada selfie con tu rostro registrado.'
-                : 'Marcación web: se valida con tu selfie. Registra tu rostro para verificar tu identidad.'}
-            </p>
+            <p className="mt-1.5 text-[12px] text-faint">Marcación web: tu huella confirma quién marca y la selfie queda en la marcación.</p>
           </Panel>
 
           {identityMissing ? (
             <InfoBox tone="warn" icon="alert">{IDENTITY_NOT_ENABLED}</InfoBox>
           ) : (
             <>
-              <FacePanel enrollment={enrollment} loading={faceQ.isLoading} onEnroll={() => setEnrollOpen(true)} />
               {fingerprintRequired && <FingerprintPanel ready={fingerprintReady} onRegistered={() => void credsQ.refetch()} />}
             </>
           )}
@@ -584,15 +535,9 @@ export function AttendancePage() {
         <p className="mb-3 text-sm text-muted">Mira a la cámara. La foto queda en la marcación.</p>
         {selfie && <img src={selfie.previewUrl} alt="Selfie" className="mx-auto mb-3 h-48 w-48 rounded-2xl object-cover" />}
         <PhotoButton purpose="selfie" selfie label="Tomar selfie" retakeLabel="Repetir selfie" value={selfie} onChange={setSelfie} />
-        {enrollment?.enrolled && (
-          <p className="mt-2 text-center text-xs text-muted">
-            {proof?.webauthn ? 'Huella confirmada ✓. Ahora tu selfie: ' : 'Tu selfie '}se verifica con tu foto registrada antes de marcar.
-          </p>
-        )}
-        <PrimaryButton className="mt-3" icon="check" disabled={!selfie} busy={checkingFace} onClick={() => selfieFor && void punch(selfieFor, selfie)}>Registrar marcación</PrimaryButton>
+        {proof?.webauthn && <p className="mt-2 text-center text-xs text-muted">Huella confirmada ✓. Ahora tu selfie.</p>}
+        <PrimaryButton className="mt-3" icon="check" disabled={!selfie} onClick={() => selfieFor && void punch(selfieFor, selfie)}>Registrar marcación</PrimaryButton>
       </BottomSheet>
-
-      {enrollOpen && enrollment && <FaceEnrollSheet enrollment={enrollment} onClose={() => setEnrollOpen(false)} />}
 
       <ActivitySheet open={activityOpen} onClose={() => setActivityOpen(false)} gps={gps} onGps={setGps} />
     </div>
@@ -665,96 +610,6 @@ function ActivitySheet({ open, onClose, gps, onGps }: { open: boolean; onClose: 
           <PrimaryButton disabled={!typeId || !photo} busy={saving} onClick={() => void save()}>Guardar actividad</PrimaryButton>
         </div>
       )}
-    </BottomSheet>
-  );
-}
-
-/** Estado del rostro registrado del empleado de esta sesión. */
-function FacePanel({ enrollment, loading, onEnroll }: { enrollment: FaceEnrollment | null; loading: boolean; onEnroll: () => void }) {
-  if (loading) return null;
-  if (!enrollment) {
-    return (
-      <Panel>
-        <p className="text-[11px] font-bold tracking-wider text-muted uppercase">Mi rostro</p>
-        <p className="text-[13px] text-muted">Conéctate a internet para consultar o registrar tu rostro.</p>
-      </Panel>
-    );
-  }
-  return enrollment.enrolled ? (
-    <Panel className="flex items-center gap-3">
-      <GradientTile icon="user" gradient="teal" size={44} />
-      <div className="min-w-0">
-        <p className="text-[11px] font-bold tracking-wider text-muted uppercase">Mi rostro</p>
-        <p className="font-bold text-teal">Rostro registrado</p>
-        <p className="text-[12.5px] text-muted">
-          {enrollment.enrolledAt ? `Desde ${new Date(enrollment.enrolledAt).toLocaleDateString('es-CO')}. ` : ''}Cada selfie se compara con tu rostro. Para cambiarlo, pide a talento humano que lo restablezca.
-        </p>
-      </div>
-    </Panel>
-  ) : (
-    <Panel border="rgba(245,158,11,.5)">
-      <p className="text-[11px] font-bold tracking-wider text-muted uppercase">Mi rostro</p>
-      <p className="font-bold">Registra tu rostro</p>
-      <p className="mb-3 text-[13px] text-muted">
-        Si varias personas marcan en este celular, tu rostro es lo que prueba que la marcación es tuya. Se registra una sola vez.
-      </p>
-      <PrimaryButton icon="user" onClick={onEnroll}>Registrar mi rostro</PrimaryButton>
-    </Panel>
-  );
-}
-
-/** Registro del rostro: autorización de datos biométricos + foto + verificación. */
-function FaceEnrollSheet({ enrollment, onClose }: { enrollment: FaceEnrollment; onClose: () => void }) {
-  const { toast } = useFeedback();
-  const qc = useQueryClient();
-  const user = useUser();
-  const [accepted, setAccepted] = useState(false);
-  const [photo, setPhoto] = useState<PreparedPhoto | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async () => {
-    if (!photo || !accepted) return;
-    if (!navigator.onLine) {
-      toast('Necesitas conexión para registrar tu rostro la primera vez.', 'warn');
-      return;
-    }
-    setBusy(true);
-    try {
-      const check = await checkEnrollmentPhoto(photo.blob);
-      if (!check.ok) {
-        toast(check.message, 'bad');
-        setPhoto(null);
-        return;
-      }
-      await enrollFace({ photo, consentVersion: enrollment.consentVersion, clientCheck: { antispoof: check.antispoof, liveness: check.liveness } });
-      await qc.invalidateQueries({ queryKey: ['hr', 'face', user.id] });
-      toast('Rostro registrado. Desde ahora cada selfie se compara con tu rostro.', 'ok');
-      onClose();
-    } catch (e) {
-      toast(e instanceof Error ? e.message : 'No fue posible registrar el rostro', 'bad');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <BottomSheet open onClose={onClose} title="Registrar mi rostro">
-      <div className="space-y-3">
-        <div className="max-h-56 overflow-y-auto rounded-[14px] border border-line bg-surface-alt p-3 text-[12.5px] leading-relaxed whitespace-pre-line text-muted">
-          <p className="mb-2 font-bold text-ink">Autorización de tratamiento de datos biométricos</p>
-          {enrollment.consentText || 'Conéctate para ver el texto de la autorización.'}
-        </div>
-        <label className="flex items-start gap-3 text-sm">
-          <input type="checkbox" className="mt-1 h-5 w-5 accent-teal-500" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
-          <span>He leído y <b>autorizo</b> el tratamiento de la imagen de mi rostro para verificar mi identidad al marcar jornada.</span>
-        </label>
-        <p className="text-sm text-muted">Foto de frente, con buena luz, sin gafas oscuras ni gorra, y solo tú en la imagen.</p>
-        {photo && <img src={photo.previewUrl} alt="Tu rostro" className="mx-auto h-48 w-48 rounded-2xl object-cover" />}
-        <PhotoButton purpose="rostro" selfie label="Tomar foto de mi rostro" retakeLabel="Repetir foto" value={photo} onChange={setPhoto} />
-        <PrimaryButton icon="check" disabled={!photo || !accepted || !enrollment.consentVersion} busy={busy} onClick={() => void submit()}>
-          Registrar rostro
-        </PrimaryButton>
-      </div>
     </BottomSheet>
   );
 }
