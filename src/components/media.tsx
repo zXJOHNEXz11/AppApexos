@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { compressEvidence, compressSelfie, formatKb, type PreparedPhoto } from '../services/media';
+import { compressEvidence, compressSelfie, formatKb, UnreadableImageError, type PreparedPhoto } from '../services/media';
 import { useFeedback } from './feedback';
 import { Icon } from './Icon';
 import { Spinner } from './ui';
@@ -34,9 +34,10 @@ export function PhotoButton({
   const cameraRef = useRef<HTMLInputElement>(null);
   const galleryRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [liveOpen, setLiveOpen] = useState(false);
   const { toast } = useFeedback();
 
-  const handle = async (file: File | undefined) => {
+  const handle = async (file: File | undefined, fromCamera = true) => {
     if (!file) return;
     if (!file.type.startsWith('image/') && file.type !== '') {
       toast('El archivo debe ser una imagen', 'bad');
@@ -46,7 +47,16 @@ export function PhotoButton({
     try {
       onChange(selfie ? await compressSelfie(file) : await compressEvidence(file, purpose));
     } catch (e) {
-      toast(e instanceof Error ? e.message : 'No fue posible tomar la foto', 'bad');
+      if (e instanceof UnreadableImageError && fromCamera) {
+        // La cámara del teléfono guardó la foto en HEIF y el navegador no la lee: se usa la
+        // cámara dentro de la app, que siempre entrega JPEG, sin pedirle nada al usuario.
+        toast('Tu cámara guardó la foto en un formato que no se puede leer. Tómala de nuevo aquí.', 'warn');
+        setLiveOpen(true);
+      } else if (e instanceof UnreadableImageError) {
+        toast('Esa foto está en un formato que no se puede leer (HEIF). Tómala con la cámara o elige otra.', 'bad');
+      } else {
+        toast(e instanceof Error ? e.message : 'No fue posible tomar la foto', 'bad');
+      }
     } finally {
       setBusy(false);
       if (cameraRef.current) cameraRef.current.value = '';
@@ -85,7 +95,86 @@ export function PhotoButton({
         )}
       </div>
       <input ref={cameraRef} type="file" accept="image/*" capture={selfie ? 'user' : 'environment'} hidden onChange={(e) => handle(e.target.files?.[0])} />
-      <input ref={galleryRef} type="file" accept="image/jpeg,image/png,image/webp,image/heic" hidden onChange={(e) => handle(e.target.files?.[0])} />
+      <input ref={galleryRef} type="file" accept="image/*" hidden onChange={(e) => handle(e.target.files?.[0], false)} />
+      {liveOpen && (
+        <LiveCamera
+          facing={selfie ? 'user' : 'environment'}
+          onClose={() => setLiveOpen(false)}
+          onCapture={async (blob) => {
+            setLiveOpen(false);
+            setBusy(true);
+            try {
+              onChange(selfie ? await compressSelfie(blob) : await compressEvidence(blob, purpose));
+            } catch (e) {
+              toast(e instanceof Error ? e.message : 'No fue posible tomar la foto', 'bad');
+            } finally {
+              setBusy(false);
+            }
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Cámara dentro de la app (getUserMedia). Solo se abre cuando la cámara nativa entregó un
+ * formato ilegible (HEIF): el fotograma se dibuja en un canvas y sale como JPEG.
+ */
+function LiveCamera({ facing, onCapture, onClose }: { facing: 'user' | 'environment'; onCapture: (blob: Blob) => void; onClose: () => void }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [error, setError] = useState('');
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setError('Este navegador no permite abrir la cámara dentro de la app. Cambia el formato de la cámara a JPEG (Ajustes de la cámara → Formato de fotos).');
+      return;
+    }
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .then((stream) => {
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        streamRef.current = stream;
+        const video = videoRef.current;
+        if (video) {
+          video.srcObject = stream;
+          void video.play().then(() => setReady(true)).catch(() => setError('No se pudo iniciar la cámara.'));
+        }
+      })
+      .catch(() => setError('No se pudo abrir la cámara. Permite el acceso a la cámara, o cambia el formato de las fotos a JPEG en los ajustes de la cámara.'));
+    return () => {
+      cancelled = true;
+      streamRef.current?.getTracks().forEach((t) => t.stop());
+    };
+  }, [facing]);
+
+  const shoot = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d')!.drawImage(video, 0, 0);
+    canvas.toBlob((b) => (b ? onCapture(b) : setError('No se pudo tomar la foto.')), 'image/jpeg', 0.92);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] flex flex-col bg-black">
+      <div className="relative min-h-0 flex-1">
+        <video ref={videoRef} playsInline muted className={`h-full w-full object-cover ${facing === 'user' ? '-scale-x-100' : ''}`} />
+        {error && <p className="absolute inset-x-4 top-1/3 rounded-2xl bg-bad p-4 text-center text-sm font-semibold text-white">{error}</p>}
+      </div>
+      <div className="flex items-center justify-between gap-3 p-4">
+        <button type="button" onClick={onClose} className="min-h-12 rounded-[14px] border border-line px-5 text-sm font-semibold text-white">Cancelar</button>
+        <button type="button" onClick={shoot} disabled={!ready || !!error} aria-label="Tomar foto" className="flex h-16 w-16 items-center justify-center rounded-full border-4 border-white bg-white/20 disabled:opacity-40" />
+        <span className="w-[88px]" />
+      </div>
     </div>
   );
 }

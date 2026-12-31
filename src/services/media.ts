@@ -18,6 +18,43 @@ export interface PreparedPhoto {
   previewUrl: string;
 }
 
+/**
+ * ¿Los primeros bytes son un contenedor HEIF/HEIC? Algunos Android (Samsung) guardan las
+ * fotos de la cámara en HEIF y Chrome no sabe decodificarlas; el tipo MIME del archivo no es
+ * fiable (llega vacío o como image/jpeg), por eso se mira la firma `ftyp` + marca.
+ */
+const HEIF_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'hevm', 'hevs', 'mif1', 'msf1']);
+export function isHeifBytes(bytes: Uint8Array): boolean {
+  if (bytes.length < 12) return false;
+  const text = (from: number) => String.fromCharCode(bytes[from], bytes[from + 1], bytes[from + 2], bytes[from + 3]);
+  return text(4) === 'ftyp' && HEIF_BRANDS.has(text(8));
+}
+
+export async function isHeifFile(file: Blob): Promise<boolean> {
+  if (/hei[cf]/i.test(file.type)) return true;
+  try {
+    const head = await new Promise<ArrayBuffer>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as ArrayBuffer);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsArrayBuffer(file.slice(0, 32));
+    });
+    return isHeifBytes(new Uint8Array(head));
+  } catch {
+    return false;
+  }
+}
+
+/** La foto no se pudo decodificar en este navegador (típicamente HEIF). */
+export class UnreadableImageError extends Error {
+  readonly heif: boolean;
+  constructor(heif: boolean) {
+    super(heif ? 'La foto está en formato HEIF y este navegador no la lee' : 'No se pudo leer la imagen');
+    this.heif = heif;
+    this.name = 'UnreadableImageError';
+  }
+}
+
 async function loadBitmap(file: Blob): Promise<ImageBitmap | HTMLImageElement> {
   if ('createImageBitmap' in window) {
     try {
@@ -36,7 +73,7 @@ async function loadBitmap(file: Blob): Promise<ImageBitmap | HTMLImageElement> {
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
-      reject(new Error('No se pudo leer la imagen'));
+      void isHeifFile(file).then((heif) => reject(new UnreadableImageError(heif)));
     };
     img.src = url;
   });
